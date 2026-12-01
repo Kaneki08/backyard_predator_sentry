@@ -5,7 +5,7 @@ from pathlib import Path
 model = YOLO("yolo26n.pt")
 
 def detect(image_path):
-    results = model(image_path)
+    results = model(image_path, verbose=False) #verbose=False to suppress output
     boxes = results[0].boxes
     detections = []
 
