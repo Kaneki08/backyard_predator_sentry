@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backyard Sentry · Cerberus</title>
+<link rel="icon" href="/static/cerberus_mark.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&family=Space+Grotesk:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="page">
+
+  <!-- Header: brand, mode, link to the Pi, armed state -->
+  <header class="card header">
+    <div class="brand">
+      <div class="logo"><img src="/static/cerberus_mark.png" alt="Cerberus logo"></div>
+      <div class="brand-text">
+        <span class="eyebrow">CERBERUS</span>
+        <span class="product">Backyard Sentry</span>
+      </div>
+    </div>
+    <div class="pills">
+      <span id="modeBadge" class="badge idle">WAITING</span>
+      <span class="pill"><span id="linkDot" class="dot off"></span><span id="linkText">Waiting for the Pi</span></span>
+      <span id="armPill" class="pill arm-off">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.6-7 9c-4-1.4-7-4.5-7-9V6l7-3z"></path></svg>
+        <span id="armText">Disarmed</span>
+      </span>
+      <span class="pill live"><span class="live-dot"></span>Live</span>
+    </div>
+  </header>
+
+  <!-- Status banner: what Sentry is doing and why -->
+  <section id="banner" class="banner neutral" role="status" aria-live="polite">
+    <div class="banner-icon">
+      <svg id="iconAlert" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M12 4l9 16H3L12 4z"></path><path d="M12 10v4"></path><path d="M12 17h.01"></path></svg>
+      <svg id="iconShield" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4.5-3 7.6-7 9c-4-1.4-7-4.5-7-9V6l7-3z"></path><path d="M9 12l2 2l4-4"></path></svg>
+    </div>
+    <div class="banner-text">
+      <h1 id="bannerTitle">Waiting for the Pi</h1>
+      <p id="bannerBody">Start pi_client.py on the Pi. Frames show up here as soon as they arrive.</p>
+    </div>
+  </section>
+
+  <div class="main">
+    <div class="col-left">
+
+      <!-- Live view: latest frame + the server's boxes -->
+      <section class="card flush o-live" aria-label="Live view">
+        <div class="card-head">
+          <div class="head-left">
+            <h2>Live view</h2>
+            <span class="sub">Latest frame the Pi sent, with the server's boxes</span>
+          </div>
+          <span id="frameInfo" class="mono small">no frames yet</span>
+        </div>
+        <div class="viewer" id="viewer">
+          <img id="frame" alt="Latest camera frame" hidden>
+          <div id="boxes" class="boxes"></div>
+          <span class="corner tl mono" id="frameSize">IR · waiting</span>
+          <span class="corner tr mono" id="frameMode">WAITING</span>
+          <div id="empty" class="overlay">
+            <span class="overlay-title">No frames yet</span>
+            <span class="overlay-body">Run <code>python3 pi_client.py</code> on the Pi</span>
+          </div>
+          <div id="stale" class="overlay dim" hidden>
+            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#F27C70" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.5a15 15 0 0 1 20 0"></path><path d="M5 12a10 10 0 0 1 14 0"></path><path d="M8.5 15.5a5 5 0 0 1 7 0"></path><path d="M3 3l18 18"></path></svg>
+            <span class="overlay-title">No fresh frame</span>
+            <span class="overlay-body" id="staleText">Showing the last frame</span>
+          </div>
+        </div>
+        <div class="card-foot">
+          <span id="samplingText">Sampling: waiting</span>
+          <span class="legend">
+            <span><i class="sw predator"></i>Predator</span>
+            <span><i class="sw protected"></i>Person or chicken</span>
+            <span><i class="sw pet"></i>Pet</span>
+            <span><i class="sw other"></i>Other</span>
+          </span>
+        </div>
+      </section>
+
+      <!-- Event log -->
+      <section class="card o-events" aria-label="Recent events">
+        <div class="row-between">
+          <h2>Recent events</h2>
+          <div class="chips">
+            <span class="chip">Tonight: <strong id="countSprays" class="c-red">0</strong> sprays</span>
+            <span class="chip"><strong id="countAlerts" class="c-amber">0</strong> alerts</span>
+            <span class="chip"><strong id="countLocks" class="c-green">0</strong> safe locks</span>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="events">
+            <thead>
+              <tr><th>Clip</th><th>Time</th><th>What</th><th>Confidence</th><th>Action</th></tr>
+            </thead>
+            <tbody id="eventRows">
+              <tr><td colspan="5" class="muted">No events yet</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+    </div>
+
+    <div class="col-right">
+
+      <!-- Decision -->
+      <section class="card stack o-decision" aria-label="What Sentry is doing">
+        <h2>What Sentry is doing</h2>
+        <div class="track">
+          <div id="trackIdle" class="track-item" title="One frame per second while the yard is empty">IDLE · 1 fps</div>
+          <div id="trackActive" class="track-item" title="A new frame as soon as each reply arrives">ACTIVE · fast</div>
+        </div>
+        <div class="stack-tight">
+          <span class="label" id="confirmLabel">Confirmation (3 matching frames to spray)</span>
+          <div class="pips" id="pips"></div>
+          <span class="mono small" id="confirmText">Waiting for a target</span>
+        </div>
+        <div class="decision" id="decisionBox">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v3"></path><path d="M12 18v3"></path><circle cx="12" cy="12" r="6"></circle><circle cx="12" cy="12" r="1.5"></circle></svg>
+          <span id="decisionText">Waiting for the Pi</span>
+        </div>
+      </section>
+
+      <!-- Link to the Pi: latency and network -->
+      <section class="card stack o-link" aria-label="Pi link">
+        <div class="row-between">
+          <h2>Pi link</h2>
+          <span class="mono small muted" id="linkSummary">waiting</span>
+        </div>
+        <figure class="spark">
+          <figcaption class="label">Round trip per frame · dashed line = <span id="budgetCaption">300</span> ms budget</figcaption>
+          <div class="spark-box" id="sparkBox">
+            <svg id="spark" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Round trip chart, waiting for data">
+              <line id="sparkBudget" x1="0" x2="300" y1="20" y2="20" class="budget"></line>
+              <polyline id="sparkLine" points="" class="line"></polyline>
+            </svg>
+            <div id="sparkDot" class="hdot" hidden></div>
+            <div id="sparkTip" class="tip" hidden></div>
+            <span id="sparkTop" class="spark-top mono">0 ms</span>
+          </div>
+          <div class="spark-axis mono"><span id="sparkOldest">oldest</span><span>now</span></div>
+        </figure>
+        <div class="rows" id="linkRows"></div>
+      </section>
+
+      <!-- Pi health -->
+      <section class="card stack o-health" aria-label="Pi health">
+        <h2>Pi health</h2>
+        <div class="rows" id="healthRows"></div>
+      </section>
+
+      <!-- Hardware -->
+      <section class="card stack o-hardware" aria-label="Hardware">
+        <h2>Hardware</h2>
+        <div class="rows" id="hardwareRows"></div>
+        <p class="note">Aiming is next: pixel offset to pan and tilt angles.</p>
+      </section>
+
+      <!-- Controls -->
+      <section class="card stack o-controls" aria-label="Controls">
+        <h2>Controls</h2>
+        <button type="button" id="armButton" class="btn btn-arm">Arm</button>
+        <div class="two">
+          <button type="button" id="testButton" class="btn btn-outline">Test spray</button>
+          <button type="button" class="btn btn-ghost" disabled title="Comes with aiming">Recalibrate</button>
+        </div>
+        <p class="note" id="controlMsg">The physical arm switch is the real safety. Disarm here is a convenience.</p>
+      </section>
+
+    </div>
+  </div>
+
+  <footer class="footer" id="footer">Server uptime: waiting</footer>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

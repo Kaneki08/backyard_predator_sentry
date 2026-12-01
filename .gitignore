@@ -8,3 +8,5 @@ scratch.py
 *.jpg
 *.jpeg
 *.png
+# dashboard event log and clips
+data/
