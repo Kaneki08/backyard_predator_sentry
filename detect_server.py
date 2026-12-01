@@ -17,6 +17,7 @@ and ride back to the Pi on the reply to its next frame.
 import io
 import json
 import logging
+import queue
 import socket
 import sqlite3
 import threading
@@ -26,6 +27,7 @@ from pathlib import Path
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 from PIL import Image
+from werkzeug.serving import WSGIRequestHandler
 
 import sentry_config as cfg
 from ml.detect import detect
@@ -57,10 +59,13 @@ state = {
 }
 frames = OrderedDict()                 # frame_id -> JPEG bytes
 round_trips = deque(maxlen=300)        # measured by the Pi, whole trip
-server_times = deque(maxlen=300)       # time this server spent on each frame
+server_times = deque(maxlen=300)       # time this server spent processing each frame (decode, model, reply)
+upload_times = deque(maxlen=300)       # time spent reading the upload body (the tail of the WiFi upload)
+network_times = deque(maxlen=300)      # per frame: the Pi's round trip minus our processing time
 inference_times = deque(maxlen=300)    # time the model alone took
 receive_times = deque(maxlen=120)      # for frames per second (we only use the last 5 s)
 last_seen = {}                         # label -> last time it was in a frame
+event_queue = queue.Queue()            # events waiting to be written, so disk never delays a reply
 
 
 # ---------- Event log (SQLite) ----------
@@ -92,6 +97,16 @@ def log_event(kind, label, action, confidence=None, frame_id=None, jpg=None):
     with lock:
         state["events_version"] += 1
     print(f"[event] {label}: {action}")
+
+
+def event_writer():
+    """Background thread: writes queued events to SQLite and disk, off the Pi's request path."""
+    while True:
+        args = event_queue.get()
+        try:
+            log_event(*args)
+        except Exception as error:   # a bad write must not kill the thread
+            print(f"[event] write failed: {error}")
 
 
 # ---------- Small helpers ----------
@@ -139,10 +154,15 @@ def detect_endpoint():
     received = time.time()
     t0 = time.perf_counter()
 
-    frame_id = int(request.form["frame_id"])
-    capture_time = float(request.form["capture_time"])
-    telemetry = json.loads(request.form.get("telemetry", "{}"))   # older clients send none
+    # Reading the form pulls the rest of the upload off the socket, so this part is mostly WiFi
+    form = request.form
     jpg = request.files["image"].read()
+    upload_ms = (time.perf_counter() - t0) * 1000
+    t0 = time.perf_counter()
+
+    frame_id = int(form["frame_id"])
+    capture_time = float(form["capture_time"])
+    telemetry = json.loads(form.get("telemetry", "{}"))   # older clients send none
     image = Image.open(io.BytesIO(jpg))
 
     t1 = time.perf_counter()
@@ -165,8 +185,12 @@ def detect_endpoint():
 
         receive_times.append(received)
         inference_times.append(inference_ms)
-        if telemetry.get("last_rtt_ms") is not None:
-            round_trips.append(telemetry["last_rtt_ms"])
+        upload_times.append(upload_ms)
+        last_rtt, last_srv = telemetry.get("last_rtt_ms"), telemetry.get("last_server_ms")
+        if last_rtt is not None:
+            round_trips.append(last_rtt)
+            if last_srv is not None:   # both describe the same (previous) frame
+                network_times.append(max(0.0, last_rtt - last_srv))
 
         # Events: link came back after a gap
         if gap is not None and gap > cfg.OFFLINE_AFTER_S:
@@ -214,7 +238,7 @@ def detect_endpoint():
                   f"worst {rtt['worst']} ms | model {inference_ms:.0f} ms | mode {telemetry.get('mode', '?')}")
 
     for kind, label, action, conf in new_events:
-        log_event(kind, label, action, conf, frame_id, jpg)
+        event_queue.put((kind, label, action, conf, frame_id, jpg))
 
     return jsonify(reply)
 
@@ -241,6 +265,7 @@ def api_state():
         rtt = stats(rtts)
         rtt["history"] = rtts[-60:]
         srv = stats(list(server_times))
+        net = stats(list(network_times))
         snapshot = {
             "server_time": now,
             "server_uptime_s": now - state["started"],
@@ -260,7 +285,9 @@ def api_state():
             "rtt": rtt,
             "server_ms": srv,
             "inference_ms": stats(list(inference_times)),
-            "network_ms": None if rtt["avg"] is None or srv["avg"] is None else round(rtt["avg"] - srv["avg"], 1),
+            "upload_ms": stats(list(upload_times)),
+            "network": net,
+            "network_ms": net["avg"],
             "model": cfg.MODEL_LABEL,
             "config": {
                 "predators": sorted(cfg.PREDATORS),
@@ -330,16 +357,31 @@ def api_command():
             return jsonify(ok=False, message="Unknown command."), 400
         reply = {"ok": True, "armed": state["armed_wanted"], "test_spray_id": state["test_spray_id"]}
     labels = {"arm": "Armed", "disarm": "Disarmed", "test_spray": "Test spray requested"}
-    log_event("control", "Owner", labels[action])
+    event_queue.put(("control", "Owner", labels[action]))
     return jsonify(reply)
+
+
+class NoDelayHandler(WSGIRequestHandler):
+    """Send each reply right away. Werkzeug writes headers and body separately, and on a kept
+    alive connection Nagle's algorithm can hold the body until the Pi ACKs the headers (~40 ms)."""
+    disable_nagle_algorithm = True
+
+
+def warm_up_model():
+    """The first YOLO call is slow (about 1 s). Pay it now, not on the Pi's first frame."""
+    t0 = time.perf_counter()
+    detect(Image.new("RGB", (640, 480)))
+    print(f"Model warmed up in {(time.perf_counter() - t0) * 1000:.0f} ms")
 
 
 if __name__ == "__main__":
     init_db()
+    threading.Thread(target=event_writer, daemon=True).start()
+    warm_up_model()
     logging.getLogger("werkzeug").setLevel(logging.WARNING)   # hide the line per request (too many now)
     ip = lan_ip()
     print("Sentry server running")
     print(f"  Dashboard on this laptop:  http://localhost:{cfg.SERVER_PORT}")
     print(f"  Dashboard on your phone:   http://{ip}:{cfg.SERVER_PORT}  (same WiFi)")
     print(f"  On the Pi, run:            python3 pi_client.py {ip}")
-    app.run(host="0.0.0.0", port=cfg.SERVER_PORT, threaded=True)
+    app.run(host="0.0.0.0", port=cfg.SERVER_PORT, threaded=True, request_handler=NoDelayHandler)

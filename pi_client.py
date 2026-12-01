@@ -106,6 +106,39 @@ def throttle_flags():
     }
 
 
+IW = shutil.which("iw") or "/usr/sbin/iw"   # /usr/sbin is often not on a normal user's PATH
+
+
+def wifi_power_save():
+    """'on', 'off', or None if unknown. When on, the radio dozes between frames and replies stall."""
+    try:
+        out = subprocess.run([IW, "dev", "wlan0", "get", "power_save"],
+                             capture_output=True, text=True, timeout=1).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if "on" in out.lower().split():
+        return "on"
+    if "off" in out.lower().split():
+        return "off"
+    return None
+
+
+def disable_wifi_power_save():
+    """Turn WiFi power save off (the main cause of round trip spikes). Needs passwordless sudo."""
+    try:
+        subprocess.run(["sudo", "-n", IW, "dev", "wlan0", "set", "power_save", "off"],
+                       capture_output=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    state = wifi_power_save()
+    if state == "off":
+        print("WiFi power save: off")
+    elif state == "on":
+        print("WARNING: WiFi power save is ON, expect round trip spikes. Run:")
+        print("    sudo iw dev wlan0 set power_save off")
+    return state
+
+
 def system_health():
     load = os.getloadavg()[0] if hasattr(os, "getloadavg") else None
     disk = shutil.disk_usage("/")
@@ -157,13 +190,17 @@ def main():
     last_spray_label = None
     last_spray_was_test = False
     last_rtt_ms = None
+    last_server_ms = None            # the server's own time for the same frame as last_rtt_ms
     last_capture_ms = None
     last_jpeg_kb = None
     decision = {"decision": "Starting up", "person_lock_s": 0, "confirm": None}
     send_times = deque(maxlen=20)
     round_trips = []
     throttle = throttle_flags()
+    power_save = disable_wifi_power_save()
     throttle_checked = time.time()
+    # One connection for every frame: no TCP handshake or slow start per frame
+    session = requests.Session()
     health = system_health()
     health_checked = time.time()
 
@@ -191,9 +228,10 @@ def main():
                 time.sleep(0.01)
                 continue
 
-            # Slow health checks: every 5 s for vcgencmd, every 1 s for the rest
+            # Slow health checks: every 5 s for vcgencmd and power save, every 1 s for the rest
             if now > throttle_checked + 5:
                 throttle, throttle_checked = throttle_flags(), now
+                power_save = wifi_power_save()
             if now > health_checked + 1:
                 health, health_checked = system_health(), now
 
@@ -221,6 +259,8 @@ def main():
                 "last_spray_label": last_spray_label,
                 "last_spray_was_test": last_spray_was_test,
                 "last_rtt_ms": last_rtt_ms,
+                "last_server_ms": last_server_ms,
+                "wifi_power_save": power_save,
                 "send_fps": send_fps,
                 "capture_ms": last_capture_ms,
                 "jpeg_kb": last_jpeg_kb,
@@ -238,7 +278,7 @@ def main():
             detections = []
             reply = {}
             try:
-                response = requests.post(
+                response = session.post(
                     SERVER_URL,
                     files={"image": ("frame.jpg", jpg_bytes, "image/jpeg")},
                     data={"frame_id": frame_id, "capture_time": now, "telemetry": json.dumps(telemetry)},
@@ -248,10 +288,14 @@ def main():
                 detections = reply["detections"]
                 fresh = True
                 last_rtt_ms = round(response.elapsed.total_seconds() * 1000, 1)
+                last_server_ms = reply.get("server_ms")
                 round_trips.append(last_rtt_ms)
-            except (requests.exceptions.RequestException, KeyError, ValueError):
-                last_rtt_ms = None
+            except (requests.exceptions.RequestException, KeyError, ValueError) as error:
+                last_rtt_ms = last_server_ms = None
                 print(f"frame {frame_id}: no reply from server, staying safe")
+                if isinstance(error, requests.exceptions.RequestException):
+                    session.close()                  # don't keep reusing a dead connection
+                    session = requests.Session()
 
             last_sent = now
             frame_id += 1
@@ -306,6 +350,7 @@ def main():
         print("Stopped")
     finally:
         set_valve(False)   # whatever happens, leave the valve closed
+        session.close()
         camera.stop()
 
 

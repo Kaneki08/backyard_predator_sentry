@@ -42,12 +42,42 @@ no fresh reply = no spray, person in view = valve locked + 10 s hold,
 mode, armed, valve (open / closed / locked), decision text, confirmation count,
 person lock seconds left, spray count, last spray label, last test spray result,
 last round trip, send rate, camera capture time, JPEG size, CPU temperature,
-CPU clock, load, memory, disk, WiFi signal, uptime, power and throttle flags
+CPU clock, load, memory, disk, WiFi signal, WiFi power save, server time for the
+last frame, uptime, power and throttle flags
 (`vcgencmd get_throttled`), plus placeholders for aim, tilt sensor and arm switch.
 
 The server adds: frames per second received, round trip last / average / 95th
 percentile / worst, server time, model inference time, network share
 (round trip minus server time), last frame age, Pi address.
+
+## Latency
+
+What the Pi link numbers mean:
+
+| Number | What it covers |
+|---|---|
+| Round trip | Pi sends a frame and gets the boxes back (capture not included) |
+| Network share | Per frame: round trip minus server time. The WiFi both ways |
+| Upload read | Reading the JPEG off the socket (the tail of the upload, part of the network share) |
+| Server time | Decode, YOLO, build the reply on the laptop |
+| Model inference | YOLO alone, inside server time |
+
+If round trip spikes, compare the 95% rows: high network with steady server time
+means WiFi; high server time means the laptop.
+
+What keeps it low:
+
+* **WiFi power save off on the Pi.** With it on, the radio dozes between frames
+  and replies stall for up to a second. `pi_client.py` turns it off at startup
+  (`sudo iw dev wlan0 set power_save off`) and the dashboard shows the state.
+  To make it permanent across reboots:
+  `sudo nmcli connection modify "<wifi name>" 802-11-wireless.powersave 2`
+* **One kept alive connection** (`requests.Session`), so frames skip the TCP handshake.
+* **Replies sent right away** (TCP_NODELAY on the server), and event log writes
+  happen on a background thread, never before the reply.
+* **Model warmed up** when the server starts, so the first frame isn't slow.
+* If the laptop is on WiFi too, turn off power saving for its WiFi adapter
+  (Windows: Device Manager, adapter, Power Management) or plug it into Ethernet.
 
 ## Run it
 

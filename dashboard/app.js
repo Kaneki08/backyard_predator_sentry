@@ -429,9 +429,15 @@ function renderLink(s, tel) {
     { k: "Round trip, 95% of frames under", v: ms(rtt.p95), s: latencyStatus(rtt.p95, budget),
       title: "95th percentile: only 1 frame in 20 is slower than this" },
     { k: "Round trip, worst", v: ms(rtt.worst), s: latencyStatus(rtt.worst, budget) },
-    { k: "Network share (avg)", v: ms(s.network_ms == null ? null : Math.max(0, s.network_ms)),
-      title: "Round trip minus the time the server spent: roughly the WiFi both ways" },
+    { k: "Network share (avg)", v: ms(s.network.avg),
+      title: "Per frame: round trip minus the server's processing time. Roughly the WiFi both ways" },
+    { k: "Network, 95% of frames under", v: ms(s.network.p95), s: latencyStatus(s.network.p95, budget),
+      title: "If this is high while server time is steady, the spikes are WiFi (check power save)" },
+    { k: "Upload read (avg)", v: ms(s.upload_ms.avg),
+      title: "Reading the JPEG off the socket. Mostly the tail of the WiFi upload, already inside the network share" },
     { k: "Server time (avg)", v: ms(s.server_ms.avg), title: "Decode the JPEG, run the model, build the reply" },
+    { k: "Server time, 95% of frames under", v: ms(s.server_ms.p95),
+      title: "If this is high, the spikes are on the laptop (model or CPU), not the WiFi" },
     { k: "Model inference (avg)", v: ms(s.inference_ms.avg), title: "YOLO alone, inside the server time" },
     { k: "Frames received", v: s.pi_online ? `${s.receive_fps} per second` : "0 per second",
       s: s.pi_online ? "ok" : s.has_frames ? "bad" : null },
@@ -441,6 +447,8 @@ function renderLink(s, tel) {
     { k: "Pi address", v: s.pi_address, missing: "not connected" },
     { k: "WiFi signal", v: signal == null ? null : `${signal} dBm`, s: signal == null ? null : signal > -60 ? "ok" : signal > -70 ? "warn" : "bad",
       title: "Closer to 0 is stronger. Better than -60 dBm is good, worse than -70 dBm drops frames" },
+    { k: "WiFi power save", v: tel.wifi_power_save, s: tel.wifi_power_save == null ? null : tel.wifi_power_save === "off" ? "ok" : "bad",
+      missing: "unknown", title: "When on, the Pi's radio dozes between frames and replies can stall up to a second. Keep it off" },
   ], !s.pi_online);
 }
 
