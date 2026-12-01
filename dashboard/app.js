@@ -25,6 +25,7 @@ const ui = {
   lastTestId: undefined,    // last test spray id the Pi reported handling
   testConfirmUntil: 0,      // test spray needs a second tap within 4 s
   busy: false,              // a command is in flight
+  commandDoneAt: 0,         // when the last command finished (see the race guard in poll)
   msgTimer: null,
   history: [],              // round trip values in the sparkline
   sparkTop: 1,
@@ -121,11 +122,15 @@ function setRows(id, items, stale) {
 // ---------- Polling ----------
 
 async function poll() {
+  const asked = performance.now();
   try {
     const res = await fetch("/api/state", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const s = await res.json();
     ui.serverDown = false;
+    // Race guard: a state request sent BEFORE a command finished describes the world
+    // before the click. Drawing it would flip the buttons back for a moment, so skip it.
+    if (asked < ui.commandDoneAt) return;
     render(s);
   } catch (err) {
     ui.serverDown = true;
@@ -441,6 +446,11 @@ function renderLink(s, tel) {
     { k: "Pi address", v: s.pi_address, missing: "not connected" },
     { k: "WiFi signal", v: signal == null ? null : `${signal} dBm`, s: signal == null ? null : signal > -60 ? "ok" : signal > -70 ? "warn" : "bad",
       title: "Closer to 0 is stronger. Better than -60 dBm is good, worse than -70 dBm drops frames" },
+    { k: "Pi WiFi power saving",
+      v: tel.wifi_power_save == null ? null : tel.wifi_power_save ? "On (causes spikes)" : "Off",
+      s: tel.wifi_power_save == null ? null : tel.wifi_power_save ? "warn" : "ok",
+      title: "When on, the Pi's WiFi naps between packets and replies wait for it to wake up. Turn it off: sudo iw dev wlan0 set power_save off" },
+    { k: "Model", v: s.model },
   ], !s.pi_online);
 }
 
@@ -610,8 +620,13 @@ async function sendCommand(action) {
       body: JSON.stringify({ action }),
     });
     const body = await res.json().catch(() => ({}));
-    if (res.ok) say(done[action]);
-    else say(body.message || `Command failed (HTTP ${res.status})`, true);
+    if (res.ok) {
+      say(done[action]);
+      ui.state.armed_wanted = body.armed;      // show the new state right away, don't wait for the next poll
+      ui.commandDoneAt = performance.now();
+    } else {
+      say(body.message || `Command failed (HTTP ${res.status})`, true);
+    }
   } catch (err) {
     say("Couldn't reach the server.", true);
   } finally {

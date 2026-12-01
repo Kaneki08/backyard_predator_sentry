@@ -334,9 +334,24 @@ def api_command():
     return jsonify(reply)
 
 
+def warm_up():
+    """The first inference is slow (loading weights onto the device, building kernels).
+    Do it now on a blank frame, so the Pi's first real frame isn't the one that pays for it."""
+    blank = Image.new("RGB", (640, 480))
+    t0 = time.perf_counter()
+    detect(blank)
+    first = (time.perf_counter() - t0) * 1000
+    t0 = time.perf_counter()
+    detect(blank)
+    second = (time.perf_counter() - t0) * 1000
+    print(f"Model: {cfg.MODEL_LABEL}")
+    print(f"  warm up: first run {first:.0f} ms, after that {second:.0f} ms")
+
+
 if __name__ == "__main__":
     init_db()
     logging.getLogger("werkzeug").setLevel(logging.WARNING)   # hide the line per request (too many now)
+    warm_up()
     ip = lan_ip()
     print("Sentry server running")
     print(f"  Dashboard on this laptop:  http://localhost:{cfg.SERVER_PORT}")

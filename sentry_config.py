@@ -5,7 +5,15 @@ Change a number here, and it changes everywhere.
 """
 
 SERVER_PORT = 4000            # 5000 is taken by macOS AirPlay
-MODEL_LABEL = "yolo26n.pt (stock COCO weights)"
+
+# The detector (server only). Swapping the model never changes what the Pi sends or gets back.
+# Pick the size with tools/bench_models.py: the biggest one that keeps round trip p95 under budget.
+MODEL_WEIGHTS = "yolo26n.pt"  # yolo26n / s / m / l / x, later our own fine tuned weights
+MODEL_DEVICE = "cpu"          # "mps" = Apple Silicon GPU, "cuda:0" = NVIDIA GPU, "cpu" = anywhere
+MODEL_LABEL = f"{MODEL_WEIGHTS} on {MODEL_DEVICE} (stock COCO weights)"
+
+# The frame the Pi sends
+JPEG_QUALITY = 80             # lower = smaller upload = faster on bad WiFi, but blurrier for the model
 
 # Which classes get which treatment (names must match the model's class names).
 # The stock COCO model has no raccoon, opossum, coyote or skunk yet.

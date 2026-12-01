@@ -106,6 +106,21 @@ def throttle_flags():
     }
 
 
+def wifi_power_save():
+    """True if the WiFi chip naps between packets. Napping saves power but adds random
+    100+ ms delays to replies, the #1 cause of latency spikes on a Pi."""
+    iw = shutil.which("iw") or "/usr/sbin/iw"
+    try:
+        out = subprocess.run([iw, "dev", "wlan0", "get", "power_save"], capture_output=True, text=True, timeout=1).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if "on" in out.lower().split():
+        return True
+    if "off" in out.lower().split():
+        return False
+    return None
+
+
 def system_health():
     load = os.getloadavg()[0] if hasattr(os, "getloadavg") else None
     disk = shutil.disk_usage("/")
@@ -133,7 +148,7 @@ def start_camera():
             break
         except Exception as error:   # older Picamera2 versions don't know every option
             print(f"Camera option {list(extra) or 'default'} not available: {error}")
-    camera.options["quality"] = 80   # JPEG quality: smaller files, faster over WiFi
+    camera.options["quality"] = cfg.JPEG_QUALITY   # smaller files cross the WiFi faster
     camera.start()
     time.sleep(1)                    # let exposure settle
     return camera
@@ -163,7 +178,13 @@ def main():
     send_times = deque(maxlen=20)
     round_trips = []
     throttle = throttle_flags()
+    power_save = wifi_power_save()
     throttle_checked = time.time()
+
+    # One Session = one TCP connection kept open and reused for every frame.
+    # requests.post() alone opens a new connection each time, which costs an extra
+    # trip across the WiFi (the TCP handshake) before the JPEG even starts moving.
+    session = requests.Session()
     health = system_health()
     health_checked = time.time()
 
@@ -193,7 +214,7 @@ def main():
 
             # Slow health checks: every 5 s for vcgencmd, every 1 s for the rest
             if now > throttle_checked + 5:
-                throttle, throttle_checked = throttle_flags(), now
+                throttle, power_save, throttle_checked = throttle_flags(), wifi_power_save(), now
             if now > health_checked + 1:
                 health, health_checked = system_health(), now
 
@@ -225,6 +246,7 @@ def main():
                 "capture_ms": last_capture_ms,
                 "jpeg_kb": last_jpeg_kb,
                 "throttle": throttle,
+                "wifi_power_save": power_save,
                 "test_spray": {"id": test_spray_handled, "result": test_spray_result},
                 "valve_wired": VALVE_WIRED,
                 "aim": None,           # pan/tilt angles: next step (aiming)
@@ -238,7 +260,7 @@ def main():
             detections = []
             reply = {}
             try:
-                response = requests.post(
+                response = session.post(
                     SERVER_URL,
                     files={"image": ("frame.jpg", jpg_bytes, "image/jpeg")},
                     data={"frame_id": frame_id, "capture_time": now, "telemetry": json.dumps(telemetry)},
@@ -307,6 +329,7 @@ def main():
     finally:
         set_valve(False)   # whatever happens, leave the valve closed
         camera.stop()
+        session.close()
 
 
 if __name__ == "__main__":

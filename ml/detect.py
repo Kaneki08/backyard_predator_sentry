@@ -1,11 +1,11 @@
 from ultralytics import YOLO
 from pathlib import Path
+import sentry_config as cfg
 
-
-model = YOLO("yolo26n.pt")
+model = YOLO(cfg.MODEL_WEIGHTS)
 
 def detect(image_path):
-    results = model(image_path, verbose=False) #verbose=False to suppress output
+    results = model(image_path, device=cfg.MODEL_DEVICE, verbose=False) #verbose=False to suppress output
     boxes = results[0].boxes
     detections = []
 
